@@ -1201,16 +1201,30 @@ input[type='range']::-moz-range-thumb {
   border-color: rgb(255 156 138 / 0.45);
   color: var(--danger);
 }
+.share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.share a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share .button {
+  min-height: 36px;
+  font-size: 13px;
+}
 .done {
   display: flex;
   align-items: center;
   gap: 12px;
   padding-left: 4px;
   font-size: 14px;
-}
-.done a {
-  color: var(--accent);
-  font-weight: 600;
 }
 .popup {
   width: min(94vw, 460px);
@@ -1344,17 +1358,6 @@ input[type='range']::-moz-range-thumb {
   font: 16px/1.4 var(--body);
   resize: vertical;
 }
-.publish {
-  display: grid;
-  gap: 10px;
-  justify-items: stretch;
-  padding-top: 4px;
-  text-align: center;
-}
-.publish .button {
-  text-decoration: none;
-}
-
 @media (min-width: 860px) {
   .setup-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));

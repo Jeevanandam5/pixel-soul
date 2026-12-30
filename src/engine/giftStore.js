@@ -1,5 +1,5 @@
-// Where a gift comes from: public/gift/ on the live site, or IndexedDB in
-// preview mode. The admin's working draft also lives in IndexedDB.
+// Where a gift comes from: the database (through /api) on the live site, or
+// IndexedDB in preview mode. The admin's working draft also lives in IndexedDB.
 import { loadPictures } from './pictures.js';
 
 const DB = 'living-ascii';
@@ -37,9 +37,9 @@ const point = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
 function check(gift) {
   const m = gift?.marks;
   if (!m || !point(m.leftEye) || !point(m.rightEye) || !point(m.faceCentre) || !(m.faceRadius > 0)) {
-    throw new Error('gift.json has no face marks');
+    throw new Error('The gift has no face marks');
   }
-  if (!/^song\.(mp3|m4a)$/.test(gift.song)) throw new Error('gift.json has no song');
+  if (!/^song\.(mp3|m4a)$/.test(gift.song)) throw new Error('The gift has no song');
   return gift;
 }
 
@@ -52,22 +52,19 @@ async function fetchFile(path) {
   return res;
 }
 
-/** Reads the manifest at `source`, then the two files it names. */
-async function read(manifest, fileUrl) {
-  const response = await fetchFile(manifest);
+/** The published gift from the database: its details, then its two files. */
+async function fromSite() {
+  const response = await fetchFile('api/gift');
   // The server's clock, for the opening time.
   const offset = (Date.parse(response.headers.get('date')) || Date.now()) - Date.now();
   const gift = check(await response.json());
   const v = encodeURIComponent(gift.version ?? '');
   const [photo, song] = await Promise.all(
-    ['photo.jpg', gift.song].map(async (name) => (await fetchFile(`${fileUrl}${name}?v=${v}`)).blob()),
+    ['photo.jpg', gift.song].map(async (name) => (await fetchFile(`api/files/${name}?v=${v}`)).blob()),
   );
   const type = SONG_TYPES[gift.song.split('.').pop()];
   return { gift, photo, offset, song: new Blob([song], { type }) };
 }
-
-/** The published gift from the database, or else the files in public/gift/. */
-const fromSite = () => read('api/gift', 'api/files/').catch(() => read('gift/gift.json', 'gift/'));
 
 async function fromPreview() {
   const saved = await loadItem('preview');

@@ -8,7 +8,7 @@ import { createApi } from './api.js';
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const root = path.resolve(import.meta.dirname, '../dist');
-const api = createApi({ uri: process.env.MONGODB_URI });
+const api = createApi({ uri: process.env.MONGODB_URI, frontendUrl: process.env.FRONTEND_URL });
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg',

@@ -15,6 +15,7 @@ async function call(path, options) {
   return body;
 }
 
+export const siteConfig = () => call('config');
 export const registration = () => call('register');
 export const register = (authorization) => call('register', { method: 'POST', headers: { authorization } });
 export const logIn = (authorization) => call('login', { method: 'POST', headers: { authorization } });

@@ -6,10 +6,9 @@ import { PortraitPopup } from '../components/PortraitPopup.jsx';
 import { Slider } from '../components/Slider.jsx';
 import { centreView, cropRect } from '../engine/crop.js';
 import { buildGift, marksFit, missing, toJpeg } from '../engine/exportGift.js';
-import { saveBlob } from '../engine/files.js';
 import { loadItem, saveItem } from '../engine/giftStore.js';
 import { defaultLetter, LETTER_MAX } from '../engine/letter.js';
-import { publishGift } from '../engine/publish.js';
+import { publishGift, siteConfig } from '../engine/publish.js';
 import { THEMES } from '../engine/themes.js';
 import { WORDS } from '../engine/words.js';
 import { useImageUpload } from '../hooks/useImageUpload.js';
@@ -120,14 +119,20 @@ export function Setup({ auth, onLogout }) {
   const [showing, setShowing] = useState(false); // the portrait popup
   const closePopup = useCallback(() => setShowing(false), []);
   const [error, setError] = useState('');
-  const [files, setFiles] = useState(null); // ready to download
-  const [published, setPublished] = useState(''); // where it went
+  const [published, setPublished] = useState(false);
+  const [frontendUrl, setFrontendUrl] = useState(''); // FRONTEND_URL from .env
+  const [copied, setCopied] = useState(false);
   const set = useCallback((next) => {
-    setFiles(null); // anything changed makes the old files stale
-    setPublished('');
+    setPublished(false);
     setError('');
     setDraft((d) => ({ ...d, ...next }));
   }, []);
+
+  useEffect(() => {
+    siteConfig().then((config) => setFrontendUrl(config.frontendUrl)).catch(() => {});
+  }, []);
+  // The address to send to your friend.
+  const link = frontendUrl || `${location.origin}${import.meta.env.BASE_URL}`.replace(/\/$/, '');
 
   // Bring back what was being worked on.
   useEffect(() => {
@@ -211,20 +216,13 @@ export function Setup({ auth, onLogout }) {
   });
 
   const publish = () => prepare(async (built) => {
-    try {
-      const { where } = await publishGift(built, auth);
-      setPublished(where);
-    } catch (e) {
-      // Offer the files, so the gift can still be put online by hand.
-      const json = new Blob([JSON.stringify(built.gift, null, 2)], { type: 'application/json' });
-      setFiles([
-        { name: 'photo.jpg', blob: built.photo },
-        { name: built.gift.song, blob: built.song },
-        { name: 'gift.json', blob: json },
-      ]);
-      throw e;
-    }
+    await publishGift(built, auth);
+    setPublished(true);
   });
+
+  const copyLink = () => navigator.clipboard.writeText(link)
+    .then(() => setCopied(true))
+    .catch(() => setError('Could not copy. Select the link and copy it yourself.'));
 
   return (
     <main className="screen scroll admin">
@@ -362,13 +360,11 @@ export function Setup({ auth, onLogout }) {
             pictures={draft.pictures ?? {}}
             extras={draft.extras ?? []}
             onExtras={(change) => {
-              setFiles(null);
-              setPublished('');
+              setPublished(false);
               setDraft((d) => ({ ...d, extras: change(d.extras ?? []) }));
             }}
             onChange={(id, url) => {
-              setFiles(null);
-              setPublished('');
+              setPublished(false);
               setDraft((d) => {
                 const { [id]: _, ...rest } = d.pictures ?? {};
                 return { ...d, pictures: url ? { ...rest, [id]: url } : rest };
@@ -383,30 +379,14 @@ export function Setup({ auth, onLogout }) {
           {error && <p className="error" role="alert">{error}</p>}
           {published && (
             <div className="done" role="status">
-              <span className="grow">
-                {published === 'mongodb' ? 'Published.' : 'Published to public/gift/. Deploy again to update the link.'}
-              </span>
-              <a href={import.meta.env.BASE_URL} target="_blank" rel="noreferrer">Open the home page</a>
-              <button type="button" className="button quiet" aria-label="Close message" onClick={() => setPublished('')}>✕</button>
+              <span className="grow">Published.</span>
+              <button type="button" className="button quiet" aria-label="Close message" onClick={() => setPublished(false)}>✕</button>
             </div>
           )}
-          {files && (
-            <div className="publish">
-              <p>Or download the files, put them in <code>public/gift/</code> and deploy.</p>
-              {files.map((f) => (
-                <button key={f.name} type="button" className="button" onClick={() => saveBlob(f.blob, f.name)}>
-                  Download {f.name}
-                </button>
-              ))}
-              <button
-                type="button" className="button primary"
-                onClick={() => files.forEach((f, i) => setTimeout(() => saveBlob(f.blob, f.name), i * 400))}
-              >
-                Download all three
-              </button>
-              <p className="hint">Anyone who has your link can see the photo, song and message.</p>
-            </div>
-          )}
+          <div className="share">
+            <a href={link} target="_blank" rel="noreferrer">{link}</a>
+            <button type="button" className="button" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
+          </div>
           <div className="pair">
             <button type="button" className="button large" disabled={busy} onClick={preview}>Preview</button>
             <button type="button" className="button primary large" disabled={busy} onClick={publish}>

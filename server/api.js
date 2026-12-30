@@ -1,12 +1,21 @@
 // The small server side: admin login, publishing and reading the gift.
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { folderStore, mongoStore } from './store.js';
+import { mongoStore } from './store.js';
 
 const FILES = { 'photo.jpg': 'image/jpeg', 'song.mp3': 'audio/mpeg', 'song.m4a': 'audio/mp4' };
 const MAX_PART = 3 * 1024 * 1024; // under the request limit of serverless hosts
 const MAX_PARTS = 16;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+/** A usable web address, or '' when none (or nonsense) is set. */
+function siteUrl(value) {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) ? url.href.replace(/\/$/, '') : '';
+  } catch {
+    return '';
+  }
+}
 
 const send = (res, status, body) => {
   res.statusCode = status;
@@ -32,32 +41,15 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-const same = (a, b) => timingSafeEqual(
-  createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest(),
-);
-
 function credentials(req) {
   const given = Buffer.from((req.headers.authorization ?? '').replace(/^Basic /, ''), 'base64').toString();
   const at = given.indexOf(':');
   return [given.slice(0, at), given.slice(at + 1)];
 }
 
-/** With a database the registered user logs in; without one, the .env login. */
-async function requireAdmin(req, store, local) {
-  const wrong = () => fail(401, 'That name and password don’t match.');
-  if (store?.where === 'mongodb') {
-    if (!await store.checkUser(...credentials(req))) throw wrong();
-    return;
-  }
-  const name = process.env.ADMIN_NAME;
-  const password = process.env.ADMIN_PASSWORD;
-  if (!name || !password) throw fail(503, 'Set ADMIN_NAME and ADMIN_PASSWORD in .env, then restart.');
-  // Anyone can guess the example passwords, so they work only on your computer.
-  if (!local && ['set-your-password', 'a-long-password'].includes(password)) {
-    throw fail(403, 'Choose a real ADMIN_PASSWORD first.');
-  }
-  const [givenName, givenPassword] = credentials(req);
-  if (!same(`${givenName}:${givenPassword}`, `${name}:${password}`)) throw wrong();
+/** Only the one registered user may change anything. */
+async function requireAdmin(req, store) {
+  if (!await store.checkUser(...credentials(req))) throw fail(401, 'That name and password don’t match.');
 }
 
 const isPicture = (v) => typeof v === 'string' && v.length <= 120_000
@@ -84,12 +76,13 @@ function checkGift(gift, parts) {
 }
 
 /**
- * @param options {uri, publicDir}; publicDir allows saving to public/gift/ when
- *        there is no MongoDB connection string (local use only)
+ * @param options {uri: the MongoDB connection string, frontendUrl: the address
+ *        friends open, shown to the admin}
  * @returns (req, res, route) => Promise, where route is the path after /api/
  */
-export function createApi({ uri, publicDir }) {
-  const store = uri ? mongoStore(uri) : publicDir ? folderStore(publicDir) : null;
+export function createApi({ uri, frontendUrl }) {
+  const store = uri ? mongoStore(uri) : null;
+  const link = siteUrl(frontendUrl);
 
   return async (req, res, route) => {
     const url = new URL(req.url, 'http://local');
@@ -97,17 +90,19 @@ export function createApi({ uri, publicDir }) {
     const local = LOCAL_HOST.test(host) && LOOPBACK.has(req.socket?.remoteAddress);
     const [resource, name] = route.split('/');
     try {
+      if (resource === 'config' && req.method === 'GET') return send(res, 200, { frontendUrl: link });
+      if (!store) throw fail(503, 'Set MONGODB_URI in .env, then restart.');
+
       if (resource === 'login' && req.method === 'POST') {
-        await requireAdmin(req, store, local);
+        await requireAdmin(req, store);
         return send(res, 200, { ok: true });
       }
       if (resource === 'register') {
-        const database = store?.where === 'mongodb';
-        const registered = database && await store.hasUser();
+        const registered = await store.hasUser();
         // Registering is allowed once, and only from your own computer, so a
         // stranger can't claim the live site before you do.
-        const open = database && !registered && local;
-        if (req.method === 'GET') return send(res, 200, { database, registered, open });
+        const open = !registered && local;
+        if (req.method === 'GET') return send(res, 200, { registered, open });
         if (req.method === 'POST') {
           if (!open) throw fail(403, registered ? 'A user is already registered.' : 'Register from your own computer.');
           const [newName, password] = credentials(req);
@@ -119,11 +114,6 @@ export function createApi({ uri, publicDir }) {
           return send(res, 200, { ok: true });
         }
       }
-      if (!store) throw fail(503, 'No database is set up. Add MONGODB_URI.');
-      // Folder mode writes to this computer's disk, so only this computer may.
-      if (store.where === 'folder' && req.method !== 'GET' && !local) {
-        throw fail(403, 'Without a database, publishing works only on this computer.');
-      }
 
       if (resource === 'gift' && req.method === 'GET') {
         const gift = await store.getGift();
@@ -131,15 +121,15 @@ export function createApi({ uri, publicDir }) {
         return send(res, 200, gift);
       }
       if (resource === 'gift' && req.method === 'POST') {
-        await requireAdmin(req, store, local);
+        await requireAdmin(req, store);
         const { gift, parts } = JSON.parse((await readBody(req)).toString());
         checkGift(gift, parts);
         await store.commit(gift, { 'photo.jpg': parts['photo.jpg'], [gift.song]: parts[gift.song] });
-        return send(res, 200, { ok: true, where: store.where });
+        return send(res, 200, { ok: true });
       }
       if (resource === 'files' && Object.hasOwn(FILES, name)) {
         if (req.method === 'PUT') {
-          await requireAdmin(req, store, local);
+          await requireAdmin(req, store);
           const version = url.searchParams.get('version') ?? '';
           const part = Number(url.searchParams.get('part'));
           if (!/^[a-z0-9]{1,20}$/.test(version) || !Number.isInteger(part) || part < 0 || part >= MAX_PARTS) {
