@@ -1,4 +1,5 @@
 // Where the gift is kept: MongoDB, and nowhere else.
+import dns from 'node:dns';
 import { pixelStorageSchema } from './models/pixelStorage.js';
 import { pixelUserSchema } from './models/pixelUser.js';
 import { hashPassword, passwordMatches } from './passwords.js';
@@ -26,6 +27,12 @@ async function models(uri) {
 const kindOf = (name) => (name === 'photo.jpg' ? 'photo' : 'song');
 
 export function mongoStore(uri) {
+  // Node's SRV resolver can be pointed at a dead local DNS proxy even while
+  // the operating system resolver works. Allow a local override for Atlas SRV
+  // lookups without changing DNS settings for the whole machine.
+  const dnsServers = process.env.MONGODB_DNS_SERVERS?.split(',').map((server) => server.trim()).filter(Boolean);
+  if (dnsServers?.length) dns.setServers(dnsServers);
+
   return {
     async hasUser() {
       return Boolean(await (await models(uri)).User.exists({ _id: 'owner' }));
