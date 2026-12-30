@@ -220,6 +220,33 @@ input[type='range']::-moz-range-thumb {
 .field input::placeholder {
   color: #76829d;
 }
+.password-control {
+  position: relative;
+  display: block;
+}
+.password-control input {
+  padding-right: 64px;
+}
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 600 13px var(--body);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.password-toggle:hover {
+  color: var(--ink);
+}
+.password-toggle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .hint {
   color: var(--ink-soft);
   font-size: 13px;

@@ -8,6 +8,7 @@ export function Login({ onLogin }) {
   const [notice, setNotice] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -44,7 +45,7 @@ export function Login({ onLogin }) {
       await logIn(authorization);
       onLogin(authorization);
     } catch (problem) {
-      setError(problem.message);
+      setError(!creating && problem.status === 401 ? 'Incorrect name or password.' : problem.message);
       setBusy(false);
     }
   };
@@ -60,7 +61,12 @@ export function Login({ onLogin }) {
         </label>
         <label className="field">
           <span>Password</span>
-          <input type="password" value={password} autoComplete={creating ? 'new-password' : 'current-password'} required minLength={creating ? 8 : undefined} onChange={(e) => setPassword(e.target.value)} />
+          <span className="password-control">
+            <input type={showPassword ? 'text' : 'password'} value={password} autoComplete={creating ? 'new-password' : 'current-password'} required minLength={creating ? 8 : undefined} onChange={(e) => setPassword(e.target.value)} />
+            <button type="button" className="password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
+          </span>
         </label>
         {creating && (
           <label className="field">

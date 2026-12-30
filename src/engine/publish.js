@@ -11,7 +11,11 @@ async function call(path, options) {
   if (!body) {
     throw new Error('The server part isn’t running. Restart “npm run dev”, or deploy to a host that runs it.');
   }
-  if (!res.ok) throw new Error(body.error);
+  if (!res.ok) {
+    const error = new Error(body.error);
+    error.status = res.status;
+    throw error;
+  }
   return body;
 }
 
