@@ -1,0 +1,7 @@
+node_modules
+dist
+*.log
+v1-backup.tar.gz
+.env
+.env.
+.env.example
