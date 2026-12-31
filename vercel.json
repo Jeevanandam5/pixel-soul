@@ -1,4 +1,5 @@
 {
+  "regions": ["bom1"],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?route=$1" },
     { "source": "/admin", "destination": "/index.html" }

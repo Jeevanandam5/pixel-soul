@@ -20,6 +20,7 @@ async function call(path, options) {
 }
 
 export const siteConfig = () => call('config');
+export const friendAnswers = (authorization) => call('answers', { headers: { authorization } });
 export const registration = () => call('register');
 export const register = (authorization) => call('register', { method: 'POST', headers: { authorization } });
 export const logIn = (authorization) => call('login', { method: 'POST', headers: { authorization } });

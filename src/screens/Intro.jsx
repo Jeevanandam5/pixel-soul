@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClockIcon } from '../components/ClockIcon.jsx';
 import { Countdown } from '../components/Countdown.jsx';
 import { useOpenTime } from '../hooks/useOpenTime.js';
@@ -6,6 +6,7 @@ import { drawEnvelope, drawHeart } from '../engine/envelopeArt.js';
 import { loadFonts } from '../engine/glyphAtlas.js';
 import { defaultLetter } from '../engine/letter.js';
 import { graphemes, wordsFor } from '../engine/words.js';
+import { Lock } from './Lock.jsx';
 
 const RISE = 1500; // ms for the flap to open and the letter to come up
 const PER_LETTER = 38;
@@ -29,22 +30,24 @@ function useEnvelopeSize() {
 
 /**
  * A sealed envelope. The tap on it is what lets the phone play the song; then
- * the letter comes out and is typed.
+ * the letter comes out and is typed. A locked letter asks for its password first.
  */
-export function Intro({ gift, still, offset, preview, onOpen, onNext }) {
+export function Intro({ gift, still, offset, unlock, preview, onOpen, onNext }) {
   const time = useOpenTime(gift.openAt, offset);
   const [skipped, setSkipped] = useState(false); // preview only
   const [knocks, setKnocks] = useState(0); // taps on a letter that won't open yet
   const state = skipped ? 'open' : time.state;
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState(0);
+  const [locking, setLocking] = useState(false);
+  const [secretLetter, setSecretLetter] = useState(''); // arrives with the right password
   const { w, h } = useEnvelopeSize();
   // A few lines are centred and set larger; a long letter reads from the left.
   const [letters, short] = useMemo(() => {
-    const text = gift.letter || defaultLetter(gift.name);
+    const text = secretLetter || gift.letter || defaultLetter(gift.name);
     const brief = graphemes(text).length <= 160 && text.split('\n').length <= 6;
     return [graphemes(brief ? text.split('\n').map((line) => line.trim()).join('\n') : text), brief];
-  }, [gift]);
+  }, [gift, secretLetter]);
   const [paperHeight, setPaperHeight] = useState(0); // used to centre letter and envelope
   const done = typed >= letters.length;
   const art = useRef({});
@@ -105,12 +108,19 @@ export function Intro({ gift, still, offset, preview, onOpen, onNext }) {
     art.current[name] = node;
   };
   const start = () => {
-    onOpen();
-    setOpen(true);
+    onOpen(); // the song has to start inside this tap
+    if (gift.lock) setLocking(true);
+    else setOpen(true);
   };
+  const unlocked = useCallback((letter) => {
+    setSecretLetter(letter);
+    setLocking(false);
+    setOpen(true);
+  }, []);
 
   return (
-    <main className={`screen intro${open ? ' opened' : ''}${!open && (state === 'locked' || state === 'late') ? ' gated' : ''}`} style={{ '--w': `${w}px`, '--h': `${h}px`, '--paper': `${paperHeight}px` }}>
+    <main className={`screen intro${open ? ' opened' : ''}${locking ? ' locking' : ''}${!open && (state === 'locked' || state === 'late') ? ' gated' : ''}`} style={{ '--w': `${w}px`, '--h': `${h}px`, '--paper': `${paperHeight}px` }}>
+      {locking && <Lock gift={gift} unlock={unlock} onOpened={unlocked} />}
       {!open && state === 'locked' && (
         <section className="gate">
           <ClockIcon />

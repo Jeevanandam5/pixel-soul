@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Choice } from '../components/Choice.jsx';
+import { Answers } from '../components/Answers.jsx';
 import { Dropzone } from '../components/Dropzone.jsx';
 import { GamePictures } from '../components/GamePictures.jsx';
 import { PortraitPopup } from '../components/PortraitPopup.jsx';
@@ -8,6 +9,7 @@ import { centreView, cropRect } from '../engine/crop.js';
 import { buildGift, marksFit, missing, toJpeg } from '../engine/exportGift.js';
 import { loadItem, saveItem } from '../engine/giftStore.js';
 import { defaultLetter, LETTER_MAX } from '../engine/letter.js';
+import { QUESTIONS } from '../engine/lock.js';
 import { publishGift, siteConfig } from '../engine/publish.js';
 import { THEMES } from '../engine/themes.js';
 import { WORDS } from '../engine/words.js';
@@ -17,7 +19,7 @@ import { MarkFace } from './MarkFace.jsx';
 
 const EMPTY = {
   photoBlob: null, photo: null, ratio: '9:16', view: null, marks: null,
-  song: null, start: 0, name: '', nameVariants: '', letter: '', text: {}, pictures: {}, extras: [], openAt: '', message: '', theme: 'original', likeness: 0.45,
+  song: null, start: 0, name: '', nameVariants: '', letter: '', text: {}, pictures: {}, extras: [], openAt: '', password: '', quiz: [], message: '', theme: 'original', likeness: 0.45,
 };
 const themes = THEMES.map((t) => ({
   id: t.id, name: t.name, art: <span className="swatch" style={{ background: t.swatch }} />,
@@ -229,7 +231,10 @@ export function Setup({ auth, onLogout }) {
       <header className="admin-bar">
         <div className="admin-bar-in">
           <h1>Gift setup</h1>
-          <button type="button" className="button quiet" onClick={onLogout}>Log out</button>
+          <div className="admin-tools">
+            <Answers auth={auth} />
+            <button type="button" className="button quiet" onClick={onLogout}>Log out</button>
+          </div>
         </div>
       </header>
 
@@ -315,26 +320,68 @@ export function Setup({ auth, onLogout }) {
           </section>
         </div>
 
-        <section className="panel words" aria-labelledby="s-words">
-          <h2 id="s-words"><span className="step">5</span>Words</h2>
-          <label className="field grows">
-            <span>Letter inside the envelope</span>
-            <textarea
-              rows={8} value={draft.letter} maxLength={LETTER_MAX} placeholder={defaultLetter(draft.name.trim())}
-              onChange={(e) => set({ letter: e.target.value })}
+        <section className="panel lock-panel" aria-labelledby="s-lock">
+          <h2 id="s-lock"><span className="step">5</span>Password lock</h2>
+          <label className="field">
+            <span>Password to open the letter</span>
+            <input
+              type="text" value={draft.password ?? ''} maxLength={32} autoComplete="off"
+              onChange={(e) => set({ password: e.target.value })}
             />
           </label>
-          <p className="hint">Leave it empty to use the words shown in grey.</p>
-          <label className="field">
-            <span>Final message, shown with the portrait</span>
-            <textarea rows={4} value={draft.message} maxLength={240} onChange={(e) => set({ message: e.target.value })} />
-          </label>
+          <p className="hint">
+            Empty means no lock. Capital letters don’t matter. The three questions below let your friend
+            find the password with “Forgot password?”. What they type is shown under “Friend’s answers”.
+          </p>
+          <div className="quiz-sets">
+            {Array.from({ length: QUESTIONS }, (_, i) => (
+              <fieldset key={i} className="quiz-set">
+                <legend>Question {i + 1}</legend>
+                {[['q', 'Question', 120], ['a', 'Answer (empty: anything is accepted)', 60]].map(([key, label, max]) => (
+                  <label key={key} className="field">
+                    <span>{label}</span>
+                    <input
+                      type="text" value={draft.quiz?.[i]?.[key] ?? ''} maxLength={max} autoComplete="off"
+                      onChange={(e) => {
+                        const quiz = Array.from({ length: QUESTIONS }, (_, n) => draft.quiz?.[n] ?? { q: '', a: '' });
+                        quiz[i] = { ...quiz[i], [key]: e.target.value };
+                        set({ quiz });
+                      }}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        </section>
+
+        <section className="panel words" aria-labelledby="s-words">
+          <h2 id="s-words"><span className="step">6</span>Words</h2>
+          <div className="words-grid">
+            <div className="words-cell">
+              <label className="field grows">
+                <span>Letter inside the envelope</span>
+                <textarea
+                  rows={8} value={draft.letter} maxLength={LETTER_MAX} placeholder={defaultLetter(draft.name.trim())}
+                  onChange={(e) => set({ letter: e.target.value })}
+                />
+              </label>
+              <p className="hint">Leave it empty to use the words shown in grey.</p>
+            </div>
+            <div className="words-cell">
+              <label className="field grows">
+                <span>Final message, shown with the portrait</span>
+                <textarea rows={8} value={draft.message} maxLength={240} onChange={(e) => set({ message: e.target.value })} />
+              </label>
+              <p className="hint">Needed before publishing.</p>
+            </div>
+          </div>
         </section>
 
         <section className="panel screens" aria-labelledby="s-screens">
-          <h2 id="s-screens"><span className="step">6</span>Screen text</h2>
+          <h2 id="s-screens"><span className="step">7</span>Screen text</h2>
           <p className="hint">The grey words are used until you type your own.</p>
-          {['Opening time', 'Envelope', 'Notice card', 'Game', 'Gifts'].map((group) => (
+          {['Opening time', 'Password lock', 'Envelope', 'Notice card', 'Game', 'Gifts'].map((group) => (
             <fieldset key={group} className="text-group">
               <legend>{group}</legend>
               {WORDS.filter((w) => w.group === group).map(({ key, label, max, rows, fallback }) => {
@@ -355,7 +402,7 @@ export function Setup({ auth, onLogout }) {
         </section>
 
         <section className="panel screens" aria-labelledby="s-pictures">
-          <h2 id="s-pictures"><span className="step">7</span>Game pictures</h2>
+          <h2 id="s-pictures"><span className="step">8</span>Game pictures</h2>
           <GamePictures
             pictures={draft.pictures ?? {}}
             extras={draft.extras ?? []}

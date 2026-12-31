@@ -1,5 +1,6 @@
 // Where a gift comes from: the database (through /api) on the live site, or
 // IndexedDB in preview mode. The admin's working draft also lives in IndexedDB.
+import { judge, publicGift } from './lock.js';
 import { loadPictures } from './pictures.js';
 
 const DB = 'living-ascii';
@@ -43,8 +44,8 @@ function check(gift) {
   return gift;
 }
 
-async function fetchFile(path) {
-  const res = await fetch(`${import.meta.env.BASE_URL}${path}`, { cache: 'no-cache' });
+async function fetchFile(path, options) {
+  const res = await fetch(`${import.meta.env.BASE_URL}${path}`, options);
   // Hosts that fall back to the app's page answer 200 with HTML for a missing file.
   if (!res.ok || res.headers.get('content-type')?.includes('text/html')) {
     throw new Error(`Missing gift file: ${path}`);
@@ -52,37 +53,75 @@ async function fetchFile(path) {
   return res;
 }
 
-/** The published gift from the database: its details, then its two files. */
+async function decode(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** The photo is only needed at the end, so a bad connection gets more tries. */
+async function sitePhoto(path, tries = 3) {
+  try {
+    return await decode(await (await fetchFile(path)).blob());
+  } catch (error) {
+    if (tries <= 1) throw error;
+    await new Promise((done) => setTimeout(done, 1500));
+    return sitePhoto(path, tries - 1);
+  }
+}
+
+/** The server judges the password, so it never has to be sent to the phone. */
+async function siteUnlock(attempt) {
+  const res = await fetchFile('api/unlock', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(attempt),
+  });
+  return res.json();
+}
+
+/**
+ * The published gift from the database. Only its details are waited for: the
+ * photo downloads behind the envelope, and the song plays as it arrives.
+ */
 async function fromSite() {
-  const response = await fetchFile('api/gift');
+  const response = await fetchFile('api/gift', { cache: 'no-store' });
   // The server's clock, for the opening time.
   const offset = (Date.parse(response.headers.get('date')) || Date.now()) - Date.now();
   const gift = check(await response.json());
   const v = encodeURIComponent(gift.version ?? '');
-  const [photo, song] = await Promise.all(
-    ['photo.jpg', gift.song].map(async (name) => (await fetchFile(`api/files/${name}?v=${v}`)).blob()),
-  );
-  const type = SONG_TYPES[gift.song.split('.').pop()];
-  return { gift, photo, offset, song: new Blob([song], { type }) };
+  return {
+    gift,
+    offset,
+    unlock: siteUnlock,
+    photo: sitePhoto(`api/files/photo.jpg?v=${v}`),
+    song: `${import.meta.env.BASE_URL}api/files/${gift.song}?v=${v}`,
+  };
 }
 
 async function fromPreview() {
   const saved = await loadItem('preview');
   if (!saved) throw new Error('Nothing to preview');
-  return { gift: check(saved.gift), photo: saved.photo, song: saved.song };
+  const full = check(saved.gift);
+  return {
+    gift: publicGift(full),
+    unlock: async (attempt) => judge(full, attempt),
+    photo: decode(saved.photo),
+    song: saved.song,
+  };
 }
 
-/** @returns {Promise<{gift, photo: ImageBitmap|HTMLImageElement, song: Blob}>} */
+/**
+ * @returns {Promise<{gift, photo: Promise<HTMLImageElement>, song: Blob|string,
+ *          offset: number, unlock: Function, pictures}>}
+ */
 export async function loadGift(preview) {
-  const { gift, photo, song, offset = 0 } = await (preview ? fromPreview() : fromSite());
-  const url = URL.createObjectURL(photo);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const own = { ...gift.pictures, ...Object.fromEntries((gift.extras ?? []).map((e) => [e.id, e.src])) };
-    return { gift, photo: image, song, offset, pictures: await loadPictures(own) };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const { gift, photo, song, unlock, offset = 0 } = await (preview ? fromPreview() : fromSite());
+  photo.catch(() => {}); // the caller reports it
+  const own = { ...gift.pictures, ...Object.fromEntries((gift.extras ?? []).map((e) => [e.id, e.src])) };
+  return { gift, photo, song, unlock, offset, pictures: await loadPictures(own) };
 }

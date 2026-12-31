@@ -1,5 +1,6 @@
 // Turns the admin's draft into the three files of a gift.
 import { cropRect } from './crop.js';
+import { QUESTIONS } from './lock.js';
 import { cleanWords } from './words.js';
 
 const MAX_SIDE = 1600;
@@ -19,6 +20,16 @@ export const marksFit = (marks, crop) => ['leftEye', 'rightEye', 'faceCentre'].e
   return p && p.x >= crop.x && p.x <= crop.x + crop.w && p.y >= crop.y && p.y <= crop.y + crop.h;
 });
 
+const quizOf = (draft) => Array.from({ length: QUESTIONS }, (_, i) => ({
+  q: (draft.quiz?.[i]?.q ?? '').trim(),
+  a: (draft.quiz?.[i]?.a ?? '').trim(),
+}));
+
+function lockOf(draft) {
+  const password = (draft.password ?? '').trim();
+  return password ? { password, questions: quizOf(draft).filter((item) => item.q) } : null;
+}
+
 /** Says what is still missing, or '' when the gift is complete. */
 export function missing(draft) {
   if (!draft.photo) return 'Add a photo.';
@@ -26,6 +37,11 @@ export function missing(draft) {
   if (!draft.song) return 'Add a song.';
   if (!draft.name.trim()) return 'Enter your friend’s name.';
   if (!draft.message.trim()) return 'Write your final message.';
+  const asked = quizOf(draft).filter((item) => item.q || item.a);
+  if (asked.length && !draft.password?.trim()) return 'Add the password, or clear the questions.';
+  if (asked.length && (asked.length < QUESTIONS || !asked.every((item) => item.q))) {
+    return 'Write all three questions, or leave all of them empty.';
+  }
   return '';
 }
 
@@ -63,6 +79,7 @@ export async function buildGift(draft) {
     text: cleanWords(draft.text),
     pictures: draft.pictures ?? {},
     extras: draft.extras ?? [],
+    lock: lockOf(draft),
     // The admin's local time, stored as one exact moment.
     openAt: draft.openAt ? new Date(draft.openAt).toISOString() : '',
     nameVariants: (draft.nameVariants ?? '').trim(),

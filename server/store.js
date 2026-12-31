@@ -15,7 +15,8 @@ async function models(uri) {
     }).asPromise();
     const User = db.model('PixelUser', pixelUserSchema);
     const Storage = db.model('PixelStorage', pixelStorageSchema);
-    await Promise.all([User.init(), Storage.init()]); // collections and indexes
+    // Indexes are made in the background: waiting for them slows every cold start.
+    for (const model of [User, Storage]) model.init().catch((error) => console.error('[gift db]', error.message));
     return { User, Storage };
   })().catch((error) => {
     connection = undefined; // try again next time
@@ -70,7 +71,20 @@ export function mongoStore(uri) {
       }
       await Storage.updateOne({ kind: 'gift' }, { $set: { gift } }, { upsert: true, runValidators: true });
       // Older photos and songs are no longer used.
-      await Storage.deleteMany({ kind: { $ne: 'gift' }, version: { $ne: gift.version } });
+      await Storage.deleteMany({ kind: { $in: ['photo', 'song'] }, version: { $ne: gift.version } });
+    },
+    async saveAnswers(attempt, answers) {
+      const { Storage } = await models(uri);
+      const where = { kind: 'answers', version: attempt, name: 'answers', part: 0 };
+      await Storage.updateOne(where, { $set: { answers } }, { upsert: true });
+      // Anyone with the link can answer, so only the latest visits are kept.
+      const old = await Storage.find({ kind: 'answers' }).sort({ createdAt: -1 }).skip(50).select('_id').lean();
+      if (old.length) await Storage.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
+    },
+    async answers() {
+      const { Storage } = await models(uri);
+      const docs = await Storage.find({ kind: 'answers' }).sort({ createdAt: -1 }).lean();
+      return docs.map((doc) => ({ id: doc.version, at: doc.updatedAt, answers: doc.answers }));
     },
     /** @returns an async list of pieces, or null when there is no such file */
     async readFile(name, version) {

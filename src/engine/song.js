@@ -1,10 +1,10 @@
 /**
  * The background song. It loops from the chosen start point.
- * The file is already in memory, so play() can run straight from a tap, which
- * is what iPhone and Android require.
+ * The source is set at once, so play() can run straight from a tap, which is
+ * what iPhone and Android require, even while the file is still arriving.
  */
-export function createSong(blob, start = 0) {
-  const url = URL.createObjectURL(blob);
+export function createSong(source, start = 0) {
+  const url = typeof source === 'string' ? source : URL.createObjectURL(source);
   const el = new Audio();
   el.preload = 'auto';
   let started = false;
@@ -41,7 +41,7 @@ export function createSong(blob, start = 0) {
       el.pause();
       el.removeAttribute('src');
       el.load();
-      URL.revokeObjectURL(url);
+      if (url !== source) URL.revokeObjectURL(url);
     },
   };
 }

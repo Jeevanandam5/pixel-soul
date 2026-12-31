@@ -1,4 +1,5 @@
 // The small server side: admin login, publishing and reading the gift.
+import { judge, publicGift, QUESTIONS } from '../src/engine/lock.js';
 import { mongoStore } from './store.js';
 
 const FILES = { 'photo.jpg': 'image/jpeg', 'song.mp3': 'audio/mpeg', 'song.m4a': 'audio/mp4' };
@@ -23,6 +24,46 @@ const send = (res, status, body) => {
   res.setHeader('cache-control', 'no-store');
   res.end(JSON.stringify(body));
 };
+/** What the friend typed, right or wrong, for the sender to read. */
+async function keepAnswers(store, gift, tried) {
+  const questions = gift.lock?.questions ?? [];
+  const { answers, attempt } = tried ?? {};
+  if (!/^[a-z0-9]{6,24}$/.test(attempt) || !Array.isArray(answers)
+    || !answers.length || answers.length > questions.length
+    || !answers.every((a) => typeof a === 'string' && a.length <= 60)) return;
+  // A failed save must never keep the friend locked out.
+  await store.saveAnswers(attempt, answers.map((a, i) => ({ q: questions[i].q, a })))
+    .catch((error) => console.error('[gift api]', error.message));
+}
+
+/**
+ * A published file. Its address carries the version, so it never changes and
+ * may be cached for good. Byte ranges let phones play the song while it loads.
+ */
+function sendFile(req, res, type, data) {
+  res.setHeader('content-type', type);
+  res.setHeader('cache-control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  res.setHeader('accept-ranges', 'bytes');
+  let body = data;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
+    if (start > end) {
+      res.statusCode = 416;
+      res.setHeader('content-range', `bytes */${data.length}`);
+      return res.end();
+    }
+    res.statusCode = 206;
+    res.setHeader('content-range', `bytes ${start}-${end}/${data.length}`);
+    body = data.subarray(start, end + 1);
+  } else {
+    res.statusCode = 200;
+  }
+  res.setHeader('content-length', body.length);
+  return res.end(body);
+}
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 async function readBody(req) {
@@ -52,6 +93,12 @@ async function requireAdmin(req, store) {
   if (!await store.checkUser(...credentials(req))) throw fail(401, 'That name and password don’t match.');
 }
 
+const isText = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+
+const isLock = (lock) => lock == null || (isText(lock.password, 32)
+  && Array.isArray(lock.questions) && [0, QUESTIONS].includes(lock.questions.length)
+  && lock.questions.every((item) => isText(item?.q, 120) && typeof item.a === 'string' && item.a.length <= 60));
+
 const isPicture = (v) => typeof v === 'string' && v.length <= 120_000
   && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
 
@@ -65,7 +112,8 @@ function checkGift(gift, parts) {
     && String(gift.nameVariants ?? '').length <= 400
     && String(gift.letter ?? '').length <= 1200
     && Object.values(gift.text ?? {}).every((v) => typeof v === 'string' && v.length <= 600)
-    && JSON.stringify(gift.text ?? {}).length <= 4000
+    && JSON.stringify(gift.text ?? {}).length <= 12_000
+    && isLock(gift.lock)
     && Object.values(gift.pictures ?? {}).every(isPicture)
     && Object.keys(gift.pictures ?? {}).length <= 20
     && Array.isArray(gift.extras ?? []) && (gift.extras ?? []).length <= 6
@@ -118,7 +166,18 @@ export function createApi({ uri, frontendUrl }) {
       if (resource === 'gift' && req.method === 'GET') {
         const gift = await store.getGift();
         if (!gift) throw fail(404, 'No gift published yet.');
-        return send(res, 200, gift);
+        return send(res, 200, publicGift(gift));
+      }
+      if (resource === 'unlock' && req.method === 'POST') {
+        const gift = await store.getGift();
+        if (!gift) throw fail(404, 'No gift published yet.');
+        const tried = JSON.parse((await readBody(req)).toString());
+        await keepAnswers(store, gift, tried);
+        return send(res, 200, judge(gift, tried));
+      }
+      if (resource === 'answers' && req.method === 'GET') {
+        await requireAdmin(req, store);
+        return send(res, 200, { visits: await store.answers() });
       }
       if (resource === 'gift' && req.method === 'POST') {
         await requireAdmin(req, store);
@@ -143,10 +202,9 @@ export function createApi({ uri, frontendUrl }) {
         if (req.method === 'GET') {
           const pieces = await store.readFile(name, url.searchParams.get('v') ?? '');
           if (!pieces) throw fail(404, 'No such file.');
-          res.statusCode = 200;
-          res.setHeader('content-type', FILES[name]);
-          for await (const piece of pieces) res.write(piece);
-          return res.end();
+          const chunks = [];
+          for await (const piece of pieces) chunks.push(piece);
+          return sendFile(req, res, FILES[name], Buffer.concat(chunks));
         }
       }
       throw fail(404, 'Not found.');

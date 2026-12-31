@@ -19,6 +19,7 @@ const QUALITY = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMe
 export function GiftApp({ preview }) {
   const still = useMediaQuery(REDUCED_MOTION);
   const [loaded, setLoaded] = useState(null); // {gift, photo, song} or {missing}
+  const [photo, setPhoto] = useState(null);
   const [phase, setPhase] = useState('intro');
   const [muted, setMuted] = useState(false);
   const [score, setScore] = useState(0);
@@ -31,11 +32,14 @@ export function GiftApp({ preview }) {
     let live = true;
     let player = null;
     loadGift(preview)
-      .then(({ gift, photo, pictures, offset, song: blob }) => {
+      .then(({ gift, photo: coming, pictures, offset, unlock, song: source }) => {
         if (!live) return;
-        player = createSong(blob, Number(gift.start) || 0);
+        player = createSong(source, Number(gift.start) || 0);
         song.current = player;
-        setLoaded({ gift, photo, pictures, offset });
+        setLoaded({ gift, pictures, offset, unlock });
+        coming
+          .then((image) => live && setPhoto(image))
+          .catch((error) => live && setLoaded({ missing: error.message }));
       })
       .catch((error) => live && setLoaded({ missing: error.message }));
     return () => {
@@ -78,8 +82,13 @@ export function GiftApp({ preview }) {
       setScene(game);
       return undefined;
     }
+    // Nearly always here by now; if not, the night sky stays until it is.
+    if (!photo) {
+      setScene(drift);
+      return undefined;
+    }
     const show = createShow({
-      gift: loaded.gift, photo: loaded.photo, gifts: game.caught, quality: QUALITY, still,
+      gift: loaded.gift, photo, gifts: game.caught, quality: QUALITY, still,
       onCue: (name) => {
         setCues((c) => ({ ...c, [name]: true }));
         if (name === 'gifts') setShowingGifts(true);
@@ -90,7 +99,7 @@ export function GiftApp({ preview }) {
       setScene(null);
       show.destroy();
     };
-  }, [phase, ready, loaded, still, drift, game]);
+  }, [phase, ready, loaded, photo, still, drift, game]);
 
   const open = () => song.current?.play(); // must run inside the tap
   const toNotice = useCallback(() => setPhase('notice'), []);
@@ -105,7 +114,12 @@ export function GiftApp({ preview }) {
   return (
     <div className="gift">
       <Stage scene={scene} />
-      {!loaded && <main className="screen center"><p>Wrapping your gift…</p></main>}
+      {(!loaded || (ready && phase === 'celebration' && !photo)) && (
+        <main className="screen center loading">
+          <span className="loading-heart" aria-hidden="true">♥</span>
+          <p>Wrapping your gift…</p>
+        </main>
+      )}
       {loaded?.missing && (
         <main className="screen center">
           <h1>Gift not ready yet</h1>
@@ -113,10 +127,10 @@ export function GiftApp({ preview }) {
           {preview && <p className="error">{loaded.missing}</p>}
         </main>
       )}
-      {ready && phase === 'intro' && <Intro gift={loaded.gift} still={still} offset={loaded.offset} preview={preview} onOpen={open} onNext={toNotice} />}
+      {ready && phase === 'intro' && <Intro gift={loaded.gift} still={still} offset={loaded.offset} unlock={loaded.unlock} preview={preview} onOpen={open} onNext={toNotice} />}
       {ready && phase === 'notice' && <Notice gift={loaded.gift} still={still} onConfirm={toGame} />}
       {ready && phase === 'game' && <Game gift={loaded.gift} game={game} score={score} onDone={toShow} />}
-      {ready && phase === 'celebration' && (
+      {ready && phase === 'celebration' && photo && (
         <Celebration
           gift={loaded.gift} still={still && !cues.played}
           showMessage={cues.message} showReplay={cues.replay} onReplay={replay}
