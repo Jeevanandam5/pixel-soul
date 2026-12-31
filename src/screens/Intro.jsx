@@ -60,19 +60,32 @@ export function Intro({ gift, still, offset, unlock, preview, onOpen, onNext }) 
     return () => observer.disconnect();
   }, []);
 
+  // Phones throw canvas drawings away while a tab waits in the background, so
+  // the envelope is painted again whenever the page is shown.
   useEffect(() => {
     let live = true;
-    loadFonts().then(() => {
-      if (!live) return;
+    const paint = () => {
+      if (!live || document.hidden) return;
       const { back, front, flap, lifted, heart } = art.current;
       drawEnvelope(back, 'back', w, h);
       drawEnvelope(front, 'front', w, h);
       drawEnvelope(flap, 'flap', w, h * 0.62);
       drawEnvelope(lifted, 'lifted', w, h * 0.5);
       drawHeart(heart, w * 0.27);
-    });
+    };
+    paint(); // a slow font must not leave a hole where the envelope belongs
+    loadFonts().then(paint);
+    const canvases = Object.values(art.current);
+    canvases.forEach((c) => c.addEventListener('contextrestored', paint));
+    document.addEventListener('visibilitychange', paint);
+    window.addEventListener('pageshow', paint);
+    window.addEventListener('focus', paint);
     return () => {
       live = false;
+      canvases.forEach((c) => c.removeEventListener('contextrestored', paint));
+      document.removeEventListener('visibilitychange', paint);
+      window.removeEventListener('pageshow', paint);
+      window.removeEventListener('focus', paint);
     };
   }, [w, h]);
 

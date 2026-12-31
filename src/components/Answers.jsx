@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { friendAnswers } from '../engine/publish.js';
+import { clearAnswers, friendAnswers } from '../engine/publish.js';
 
 const when = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -22,6 +22,17 @@ export function Answers({ auth }) {
       .finally(() => setLoading(false));
   }, [auth]);
   useEffect(load, [load]); // for the number on the button
+
+  const clear = (id) => {
+    if (!window.confirm(id ? 'Delete these answers?' : 'Delete all of your friend’s answers? This can’t be undone.')) return;
+    setLoading(true);
+    clearAnswers(auth, id)
+      .then(load)
+      .catch((e) => {
+        setError(e.message);
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
     if (open) dialog.current.showModal();
@@ -57,7 +68,10 @@ export function Answers({ auth }) {
               {visits?.length === 0 && <p className="hint">Nothing yet. Answers show here after your friend uses “Forgot password?”.</p>}
               {visits?.map((visit) => (
                 <article key={visit.id} className="visit">
-                  <time>{when(visit.at)}</time>
+                  <div className="visit-head">
+                    <time>{when(visit.at)}</time>
+                    <button type="button" className="button danger" disabled={loading} onClick={() => clear(visit.id)}>Delete</button>
+                  </div>
                   <dl>
                     {visit.answers.map(({ q, a }, i) => (
                       <div key={i}>
@@ -69,9 +83,14 @@ export function Answers({ auth }) {
                 </article>
               ))}
             </div>
-            <button type="button" className="button large" disabled={loading} onClick={load}>
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </button>
+            <div className="pair">
+              <button type="button" className="button large danger" disabled={loading || !visits?.length} onClick={() => clear()}>
+                Clear all
+              </button>
+              <button type="button" className="button large" disabled={loading} onClick={load}>
+                {loading ? 'Please wait…' : 'Refresh'}
+              </button>
+            </div>
           </div>
         </dialog>
       )}

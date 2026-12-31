@@ -48,7 +48,8 @@ function setup(canvas, w, h) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext('2d');
+  // Kept in ordinary memory: a phone can't drop it along with the graphics memory.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.font = "800 7px 'JetBrains Mono', monospace";
   ctx.textAlign = 'center';

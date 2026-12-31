@@ -175,6 +175,21 @@ export function createApi({ uri, frontendUrl }) {
         await keepAnswers(store, gift, tried);
         return send(res, 200, judge(gift, tried));
       }
+      // The whole gift, secrets included, to fill the admin's form again.
+      if (resource === 'draft' && req.method === 'GET') {
+        await requireAdmin(req, store);
+        const gift = await store.getGift();
+        if (!gift) throw fail(404, 'No gift published yet.');
+        return send(res, 200, gift);
+      }
+      // One visit with ?id=, or all of them without.
+      if (resource === 'answers' && req.method === 'DELETE') {
+        await requireAdmin(req, store);
+        const id = url.searchParams.get('id');
+        if (id !== null && !/^[a-z0-9]{6,24}$/.test(id)) throw fail(400, 'No such visit.');
+        await store.clearAnswers(id);
+        return send(res, 200, { ok: true });
+      }
       if (resource === 'answers' && req.method === 'GET') {
         await requireAdmin(req, store);
         return send(res, 200, { visits: await store.answers() });

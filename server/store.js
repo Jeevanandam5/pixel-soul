@@ -81,6 +81,11 @@ export function mongoStore(uri) {
       const old = await Storage.find({ kind: 'answers' }).sort({ createdAt: -1 }).skip(50).select('_id').lean();
       if (old.length) await Storage.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
     },
+    async clearAnswers(attempt) {
+      const { Storage } = await models(uri);
+      // The kind is always part of the filter: the gift and its files stay.
+      await Storage.deleteMany({ kind: 'answers', ...(attempt && { version: attempt }) });
+    },
     async answers() {
       const { Storage } = await models(uri);
       const docs = await Storage.find({ kind: 'answers' }).sort({ createdAt: -1 }).lean();

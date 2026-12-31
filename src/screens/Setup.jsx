@@ -11,6 +11,7 @@ import { loadItem, saveItem } from '../engine/giftStore.js';
 import { defaultLetter, LETTER_MAX } from '../engine/letter.js';
 import { QUESTIONS } from '../engine/lock.js';
 import { publishGift, siteConfig } from '../engine/publish.js';
+import { publishedDraft } from '../engine/restore.js';
 import { THEMES } from '../engine/themes.js';
 import { WORDS } from '../engine/words.js';
 import { useImageUpload } from '../hooks/useImageUpload.js';
@@ -116,6 +117,7 @@ function SongPicker({ song, start, onSong, onStart }) {
 export function Setup({ auth, onLogout }) {
   const [draft, setDraft] = useState(EMPTY);
   const [restored, setRestored] = useState(false);
+  const [fetching, setFetching] = useState(false); // the published gift
   const [step, setStep] = useState('form');
   const [busy, setBusy] = useState(false);
   const [showing, setShowing] = useState(false); // the portrait popup
@@ -136,25 +138,43 @@ export function Setup({ auth, onLogout }) {
   // The address to send to your friend.
   const link = frontendUrl || `${location.origin}${import.meta.env.BASE_URL}`.replace(/\/$/, '');
 
-  // Bring back what was being worked on.
+  // The database leads: a gift published since this browser's draft was made,
+  // from here or any other device, replaces it. Unpublished edits made on top
+  // of the current gift are kept.
   useEffect(() => {
     let live = true;
     (async () => {
+      let saved = null;
       try {
-        const saved = await loadItem('draft');
-        if (!saved || !live) return;
-        const photo = saved.photoBlob ? await createImageBitmap(saved.photoBlob) : null;
-        if (live) setDraft({ ...EMPTY, ...saved, photo });
+        saved = await loadItem('draft');
+        if (saved && live) {
+          const photo = saved.photoBlob ? await createImageBitmap(saved.photoBlob) : null;
+          if (live) setDraft({ ...EMPTY, ...saved, photo });
+        }
       } catch {
-        // No draft, or storage is unavailable: start empty.
+        // No draft, or storage is unavailable.
+      }
+      try {
+        if (live) setFetching(true);
+        const published = await publishedDraft(auth, saved?.base);
+        if (published && live) {
+          // Set the replaced draft aside rather than losing it.
+          if (saved) await saveItem('draft-backup', saved).catch(() => {});
+          setDraft({ ...EMPTY, ...published });
+        }
+      } catch (e) {
+        if (live) setError(e.message);
       } finally {
-        if (live) setRestored(true);
+        if (live) {
+          setFetching(false);
+          setRestored(true);
+        }
       }
     })();
     return () => {
       live = false;
     };
-  }, []);
+  }, [auth]);
 
   useEffect(() => {
     if (!restored) return undefined;
@@ -219,8 +239,24 @@ export function Setup({ auth, onLogout }) {
 
   const publish = () => prepare(async (built) => {
     await publishGift(built, auth);
+    setDraft((d) => ({ ...d, base: built.gift.version }));
     setPublished(true);
   });
+
+  const loadPublished = async () => {
+    if (!window.confirm('Replace everything in this form with the published gift?')) return;
+    setFetching(true);
+    setError('');
+    try {
+      const saved = await publishedDraft(auth);
+      if (saved) set(saved);
+      else setError('Nothing has been published yet.');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setFetching(false);
+    }
+  };
 
   const copyLink = () => navigator.clipboard.writeText(link)
     .then(() => setCopied(true))
@@ -430,13 +466,17 @@ export function Setup({ auth, onLogout }) {
               <button type="button" className="button quiet" aria-label="Close message" onClick={() => setPublished(false)}>✕</button>
             </div>
           )}
+          {fetching && <p className="hint" role="status">Loading your published gift…</p>}
+          <button type="button" className="button quiet restore" disabled={fetching || busy} onClick={loadPublished}>
+            Load published gift
+          </button>
           <div className="share">
             <a href={link} target="_blank" rel="noreferrer">{link}</a>
             <button type="button" className="button" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
           </div>
           <div className="pair">
-            <button type="button" className="button large" disabled={busy} onClick={preview}>Preview</button>
-            <button type="button" className="button primary large" disabled={busy} onClick={publish}>
+            <button type="button" className="button large" disabled={busy || fetching} onClick={preview}>Preview</button>
+            <button type="button" className="button primary large" disabled={busy || fetching} onClick={publish}>
               {busy ? 'Working…' : 'Publish'}
             </button>
           </div>
